@@ -1,12 +1,19 @@
 from django.contrib.auth import authenticate
 from django.contrib.auth.models import User
 from django.db import IntegrityError, transaction
+from django.db.models import Q
 from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.tokens import AccessToken
 
-from .serializers import LoginSerializer, RegisterSerializer
+from .models import KBEntry, QueryLog
+from .serializers import (
+    KBEntrySerializer,
+    KBQuerySerializer,
+    LoginSerializer,
+    RegisterSerializer,
+)
 
 
 class RegisterView(APIView):
@@ -66,5 +73,34 @@ class LoginView(APIView):
                 "access": str(AccessToken.for_user(user)),
                 "company_name": user.company.company_name,
                 "api_key": user.company.api_key,
+            }
+        )
+
+
+class KBQueryView(APIView):
+    def post(self, request):
+        serializer = KBQuerySerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        search_term = serializer.validated_data["search"]
+
+        with transaction.atomic():
+            entries = list(
+                KBEntry.objects.filter(
+                    Q(question__icontains=search_term)
+                    | Q(answer__icontains=search_term)
+                ).order_by("id")
+            )
+            count = len(entries)
+            QueryLog.objects.create(
+                company=request.user.company,
+                search_term=search_term,
+                results_count=count,
+            )
+
+        return Response(
+            {
+                "search": search_term,
+                "count": count,
+                "results": KBEntrySerializer(entries, many=True).data,
             }
         )
